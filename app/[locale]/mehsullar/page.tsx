@@ -156,7 +156,7 @@ export default async function CataloguePage({ searchParams }: PageProps<"/[local
                     <span className="sr-only">: {group.name}</span>
                     <ArrowRightIcon
                       size={16}
-                      className="transition-transform duration-200 group-hover/link:translate-x-1"
+                      className="still:group-pointed/link:translate-x-1 transition-transform duration-200"
                     />
                   </Link>
                 ) : null}

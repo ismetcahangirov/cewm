@@ -511,7 +511,11 @@ Focus-visible gets the same visual change as hover plus the focus ring.
 Hover visuals never start while Lenis is gliding the page (`html.lenis-scrolling`): the public
 `hover` variant in `app/site.css` is `@media (hover: hover) { :where(:root:not(.lenis-scrolling))
 &:hover }`, and every hand-written hover rule carries the same `:where()` prefix (zero
-specificity). Clicks are untouched (no `pointer-events` change); the hover look appears as soon
+specificity). **Never `group-hover` on the public site: write `still:group-pointed/<name>:`.**
+Tailwind puts the gate of `group-hover` inside `:is(... *)`, and one such rule makes Chrome restyle
+every element of the page each time a scroll starts or stops (measured on the home page: 683
+elements, 12.3 ms at 1x; with the gate outside, 131 elements, 2.7 ms).
+`tests/hover-gate.test.ts` fails on a `group-hover`. Clicks are untouched (no `pointer-events` change); the hover look appears as soon
 as the scroll settles. Reason, measured 2026-11-19 on AC power, home from the card stack to the
 footer, 4x CPU, pointer resting mid-screen, 3 runs: main thread per refresh 15.0 / 11.6 / 11.7 ms
 and 15 / 7 / 7 frames over 34 ms; with the pointer outside the content 9.6 / 8.0 / 8.1 ms and

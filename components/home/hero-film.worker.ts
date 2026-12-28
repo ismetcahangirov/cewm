@@ -1,17 +1,16 @@
-type Size = { width: number; height: number };
-
-type InitMessage = {
-  type: "init";
-  frames: string[];
-  decode: Size;
-  ahead: number;
-  behind: number;
-};
+type InitMessage = { type: "init"; frames: string[] };
 
 type InMessage =
   | InitMessage
-  | { type: "seek"; position: number; direction: number }
-  | { type: "resize"; decode: Size; generation: number }
+  | {
+      type: "want";
+      frames: number[];
+      position: number;
+      direction: number;
+      velocity: number;
+      span: number;
+      received: number;
+    }
   | { type: "visibility"; hidden: boolean };
 
 type Scope = {
@@ -22,67 +21,82 @@ type Scope = {
 const scope = globalThis as unknown as Scope;
 
 const passes = [8, 4, 2, 1];
-const maxFetches = 6;
+const leadStrides = [4, 2, 1];
+const maxFetches = 4;
 const maxDecodes = 2;
+const denseLead = 6;
+const denseFetchMs = 300;
 const leadFactor = 3;
+const maxAttempts = 3;
 
 let config: InitMessage | null = null;
 let blobs: (Blob | null)[] = [];
 const fetching = new Set<number>();
 const decoding = new Set<number>();
-const sent = new Set<number>();
+const inTransit = new Map<number, number>();
+let posted = 0;
+let wanted: number[] = [];
 let position = 0;
 let direction = 1;
-let generation = 0;
+let span = 0;
+let velocity = 0;
+let fetchMs = 400;
 let paused = false;
 let bytes = 0;
 let loaded = 0;
 let failed = false;
 let decodedAny = false;
 let failures = 0;
+const attempts = new Map<number, number>();
+let uploader: OffscreenCanvas | null = null;
 
-function reach() {
-  const ahead = config?.ahead ?? 0;
-  const behind = config?.behind ?? 0;
-  return direction >= 0
-    ? { before: behind, after: ahead + 1 }
-    : { before: ahead, after: behind + 1 };
-}
-
-function inWindow(index: number) {
-  const { before, after } = reach();
-  const base = Math.floor(position);
-  return index >= base - before && index <= base + after;
-}
-
-function windowOrder(span: number): number[] {
+function leadOrder(): number[] {
   if (!config) return [];
   const count = config.frames.length;
-  const base = Math.floor(position);
-  const { before, after } = reach();
-  const forward = direction >= 0 ? after * span : before * span;
-  const backward = direction >= 0 ? before * span : after * span;
+  const reach = Math.max(span, 8) * leadFactor;
+  const start = Math.min(Math.round((Math.abs(velocity) * fetchMs) / 1000), reach);
   const order: number[] = [];
-  for (let step = 0; step <= Math.max(forward, backward); step += 1) {
-    const ahead = direction >= 0 ? base + step : base + 1 - step;
-    const behind = direction >= 0 ? base - step : base + 1 + step;
-    if (step <= forward && ahead >= 0 && ahead < count) order.push(ahead);
-    if (step > 0 && step <= backward && behind >= 0 && behind < count) order.push(behind);
+  for (let step = start; step <= start + reach; step += 1) {
+    const ahead = position + direction * step;
+    if (ahead >= 0 && ahead < count) order.push(ahead);
+  }
+  for (let step = 0; step < start; step += 1) {
+    const passing = position + direction * step;
+    if (passing >= 0 && passing < count) order.push(passing);
+  }
+  for (let step = 1; step <= reach / 4; step += 1) {
+    const behind = position - direction * step;
+    if (behind >= 0 && behind < count) order.push(behind);
   }
   return order;
 }
 
+function usable(index: number) {
+  return (attempts.get(index) ?? 0) < maxAttempts;
+}
+
+function countFailure(index: number) {
+  attempts.set(index, (attempts.get(index) ?? 0) + 1);
+}
+
+function needsFetch(index: number) {
+  return !blobs[index] && !fetching.has(index) && usable(index);
+}
+
 function nextToFetch(): number | null {
   if (!config) return null;
-  for (const index of windowOrder(leadFactor)) {
-    if (!blobs[index] && !fetching.has(index)) return index;
+  const lead = leadOrder();
+  const dense = fetchMs < denseFetchMs ? denseLead : 0;
+  for (const index of lead.slice(0, dense)) if (needsFetch(index)) return index;
+  for (const stride of leadStrides) {
+    for (const index of lead) if (index % stride === 0 && needsFetch(index)) return index;
   }
   const count = config.frames.length;
   for (const step of passes) {
     let best: number | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let index = 0; index < count; index += step) {
-      if (blobs[index] || fetching.has(index)) continue;
+      if (!needsFetch(index)) continue;
       const distance = Math.abs(index - position);
       if (distance < bestDistance) {
         bestDistance = distance;
@@ -100,62 +114,71 @@ function pump() {
     const index = nextToFetch();
     if (index === null) break;
     fetching.add(index);
+    const started = performance.now();
     void fetch(config.frames[index] ?? "", { priority: "low" } as RequestInit)
       .then((response) => (response.ok ? response.blob() : null))
       .then((blob) => {
         fetching.delete(index);
-        if (!blob) return;
+        if (!blob) {
+          countFailure(index);
+          return;
+        }
         blobs[index] = blob;
         bytes += blob.size;
         loaded += 1;
-        scope.postMessage({ type: "progress", loaded, bytes, total: blobs.length });
+        fetchMs += (performance.now() - started - fetchMs) * 0.2;
+        scope.postMessage({ type: "progress", index, loaded, bytes, total: blobs.length });
         schedule();
       })
       .catch(() => {
         fetching.delete(index);
+        countFailure(index);
       })
       .finally(pump);
   }
   schedule();
 }
 
-function wanted(): number | null {
-  for (const index of windowOrder(1)) {
-    if (!inWindow(index)) continue;
-    if (blobs[index] && !sent.has(index) && !decoding.has(index)) return index;
+function nextToDecode(): number | null {
+  for (const index of wanted) {
+    if (blobs[index] && !decoding.has(index) && usable(index)) return index;
   }
   return null;
+}
+
+function upload(bitmap: ImageBitmap): ImageBitmap {
+  if (typeof OffscreenCanvas === "undefined") return bitmap;
+  uploader ??= new OffscreenCanvas(bitmap.width, bitmap.height);
+  if (uploader.width !== bitmap.width) uploader.width = bitmap.width;
+  if (uploader.height !== bitmap.height) uploader.height = bitmap.height;
+  const context = uploader.getContext("2d", { alpha: false });
+  if (!context) return bitmap;
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return uploader.transferToImageBitmap();
 }
 
 function schedule() {
   if (!config || paused || failed) return;
   while (decoding.size < maxDecodes) {
-    const index = wanted();
+    const index = nextToDecode();
     if (index === null) return;
     const blob = blobs[index];
     if (!blob) return;
-    const size = config.decode;
     decoding.add(index);
-    sent.add(index);
     const started = performance.now();
-    const jobGeneration = generation;
-    void createImageBitmap(blob, {
-      resizeWidth: size.width,
-      resizeHeight: size.height,
-      resizeQuality: "high",
-    })
+    void createImageBitmap(blob)
+      .then(upload)
       .then((bitmap) => {
         decoding.delete(index);
         decodedAny = true;
-        if (jobGeneration !== generation) {
-          bitmap.close();
-          return;
-        }
+        inTransit.set(index, posted);
+        posted += 1;
+        wanted = wanted.filter((frame) => frame !== index);
         scope.postMessage(
           {
             type: "frame",
             index,
-            generation: jobGeneration,
             decodeMs: performance.now() - started,
             bitmap,
           },
@@ -164,7 +187,7 @@ function schedule() {
       })
       .catch(() => {
         decoding.delete(index);
-        sent.delete(index);
+        countFailure(index);
         failures += 1;
         if (!decodedAny && failures >= 2) {
           failed = true;
@@ -183,19 +206,18 @@ scope.onmessage = (event) => {
       blobs = message.frames.map(() => null);
       pump();
       break;
-    case "seek":
+    case "want": {
+      for (const [index, sequence] of inTransit) {
+        if (sequence < message.received) inTransit.delete(index);
+      }
+      wanted = message.frames.filter((index) => !inTransit.has(index));
       position = message.position;
-      direction = message.direction;
-      for (const index of [...sent]) if (!inWindow(index)) sent.delete(index);
+      direction = message.direction >= 0 ? 1 : -1;
+      velocity = message.velocity;
+      span = message.span;
       pump();
       break;
-    case "resize":
-      if (!config) return;
-      config = { ...config, decode: message.decode };
-      generation = message.generation;
-      sent.clear();
-      schedule();
-      break;
+    }
     case "visibility":
       paused = message.hidden;
       if (!paused) pump();

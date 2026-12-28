@@ -204,7 +204,7 @@ export function ProductGallery({
                 />
                 <span
                   aria-hidden="true"
-                  className="text-ink absolute right-3 bottom-3 inline-flex size-11 items-center justify-center rounded-full bg-white transition-transform duration-200 ease-standard group-hover/zoom:scale-110"
+                  className="text-ink still:group-pointed/zoom:scale-110 absolute right-3 bottom-3 inline-flex size-11 items-center justify-center rounded-full bg-white transition-transform duration-200 ease-standard"
                 >
                   <Maximize4Icon size={20} />
                 </span>

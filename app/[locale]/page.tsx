@@ -210,7 +210,7 @@ async function BuiltInSection({
                     <span className="text-ink-muted text-small">{brand.description}</span>
                   ) : null}
                   {brand.url ? (
-                    <span className="text-cyan-ink group-hover/brand:text-ink mt-auto inline-flex min-h-11 items-end text-small underline decoration-1 underline-offset-4 transition-colors duration-200">
+                    <span className="text-cyan-ink still:group-pointed/brand:text-ink mt-auto inline-flex min-h-11 items-end text-small underline decoration-1 underline-offset-4 transition-colors duration-200">
                       {dict.brands.visit}
                     </span>
                   ) : null}

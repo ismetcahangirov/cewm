@@ -364,7 +364,7 @@ async function BrandList({ locale, dict }: { locale: Locale; dict: Dictionary })
                     {fill(dict.brands.products, { count: facet.count })}
                     <ArrowRightIcon
                       size={16}
-                      className="transition-transform duration-200 group-hover/link:translate-x-1"
+                      className="still:group-pointed/link:translate-x-1 transition-transform duration-200"
                     />
                   </Link>
                 ) : null}

@@ -53,7 +53,7 @@ export function ProductCard({
           <Link
             href={product.href}
             prefetch={false}
-            className="decoration-1 underline-offset-4 group-hover/card:underline after:absolute after:inset-0"
+            className="still:group-pointed/card:underline decoration-1 underline-offset-4 after:absolute after:inset-0"
           >
             <ModelText text={product.name} />
           </Link>
@@ -66,7 +66,7 @@ export function ProductCard({
             {moreLabel}
             <ArrowRightIcon
               size={16}
-              className="transition-transform duration-200 ease-standard group-hover/card:translate-x-1"
+              className="still:group-pointed/card:translate-x-1 transition-transform duration-200 ease-standard"
             />
           </span>
         ) : null}
