@@ -52,7 +52,7 @@ function Facade({ poster, label, onPlay }: { poster: Poster; label: string; onPl
           className="object-cover opacity-80"
         />
       ) : null}
-      <span className="text-ink absolute top-1/2 left-1/2 inline-flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-cyan transition-transform duration-200 ease-standard group-hover/play:scale-110">
+      <span className="text-ink still:group-pointed/play:scale-110 absolute top-1/2 left-1/2 inline-flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-cyan transition-transform duration-200 ease-standard">
         <PlayIcon size={32} />
       </span>
     </button>

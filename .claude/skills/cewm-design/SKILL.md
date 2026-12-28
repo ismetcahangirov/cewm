@@ -113,7 +113,8 @@ everything scroll-linked.
 Budget: motion JS 17 KB gzip in total on the home page; at 4x CPU throttle on AC power,
 main-thread work per refresh p95 under 13 ms and at most 3 frames over 34 ms in a 5 s scroll
 trace (Lenis' own floor is 12.4 ms, see `motion-recipes.md`); CLS under 0.05. Hover visuals wait
-until Lenis stops (`:where(:root:not(.lenis-scrolling))`).
+until Lenis stops (`:where(:root:not(.lenis-scrolling))`); group hovers are
+`still:group-pointed/<name>:`, never `group-hover`.
 
 ## Review checklist
 

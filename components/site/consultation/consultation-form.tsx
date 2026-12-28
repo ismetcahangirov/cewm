@@ -213,7 +213,7 @@ export function ConsultationForm({
           {labels.successLink}
           <ArrowRightIcon
             size={16}
-            className="transition-transform duration-200 group-hover:translate-x-1"
+            className="still:group-pointed:translate-x-1 transition-transform duration-200"
           />
         </Link>
       </div>

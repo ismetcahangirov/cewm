@@ -329,7 +329,7 @@ export default async function ProductPage({ params }: PageProps<"/[locale]/mehsu
                         >
                           <DocumentDownloadIcon size={24} className="text-ink shrink-0" />
                           <span className="min-w-0 flex-1">
-                            <span className="text-ink block underline-offset-4 group-hover/doc:underline">
+                            <span className="text-ink still:group-pointed/doc:underline block underline-offset-4">
                               {document.title}
                             </span>
                             <span className="text-grey tabular block text-small">
@@ -400,7 +400,7 @@ export default async function ProductPage({ params }: PageProps<"/[locale]/mehsu
                 {product.category.name}
                 <ArrowRightIcon
                   size={16}
-                  className="transition-transform duration-200 group-hover/link:translate-x-1"
+                  className="still:group-pointed/link:translate-x-1 transition-transform duration-200"
                 />
               </Link>
             ) : null}
