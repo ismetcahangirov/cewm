@@ -140,11 +140,16 @@ film is uploaded once in the admin and shared by all four locales.
 ## Decoding in a worker, with a memory window
 
 - The worker keeps every downloaded frame as a compressed `Blob`, decodes on demand with
-  `createImageBitmap(blob)` (4 at a time; resized to the canvas cover size when that is smaller
-  than the frame), draws the result once into one reused `OffscreenCanvas` and transfers
+  `createImageBitmap(blob)` (4 at a time), draws the result once into one reused `OffscreenCanvas` and transfers
   `transferToImageBitmap()`. The bitmap is then already on the GPU: without that step the first
   `drawImage` of every frame uploads it from the main thread. Never decode or resize on the main
   thread, and never draw an `<img>`.
+- **Never pass `resizeWidth`.** The frame is always decoded at its native size and `place()` scales
+  it on the GPU. A classic scrollbar makes the canvas of a 1536 px window at DPR 1.25 1901 px
+  wide, so a "resize when smaller" rule shrank every 1920 px frame by 1 %: **measured** in Chrome
+  on Intel UHD graphics, 34 frames per second with `resizeQuality: "high"`, 65 with the default
+  quality, 109 without a resize. Headless Chromium hides the scrollbar, so test with a window
+  whose canvas is a little smaller than the frame.
 - The window is a **memory budget**, not a fixed number of frames, 12 to 48 frames:
 
 | Tier | Budget | Bitmap | Frames |

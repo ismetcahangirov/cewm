@@ -32,15 +32,12 @@ type Step = [number, number, number];
 
 type Motion = { steps: Step[]; pace: number[] | null; blend: number[] | null };
 
-type Frame = { bitmap: ImageBitmap; generation: number };
-
 type Similarity = { scale: number; x: number; y: number };
 
 type FrameMessage =
   | {
       type: "frame";
       index: number;
-      generation: number;
       decodeMs: number;
       bitmap: ImageBitmap;
     }
@@ -150,11 +147,6 @@ async function loadMotion(url: string, count: number, portrait: boolean): Promis
   return { steps, pace, blend };
 }
 
-function sameSize(first: Size | null, second: Size | null) {
-  if (!first || !second) return first === second;
-  return first.width === second.width && first.height === second.height;
-}
-
 function compose(first: Similarity, second: Similarity): Similarity {
   return {
     scale: first.scale * second.scale,
@@ -210,15 +202,17 @@ function runFilm(
   const tierName = tier === tiers.wide ? "wide" : tier === tiers.mobile ? "mobile" : "desktop";
   const budgetBytes = lowMemory ? memoryBudget.lowMemory : memoryBudget[tierName];
   const count = tier.count;
+  const capacity = clamp(
+    Math.floor(budgetBytes / (tier.width * tier.height * 4)),
+    minFrames,
+    maxFrames,
+  );
 
   const box = { top: 0, height: 0, filmEnd: 1, shift: 0 };
   let canvas: HTMLCanvasElement | null = null;
   let context: CanvasRenderingContext2D | null = null;
   let canvasSize: Size = { width: 0, height: 0 };
-  let decodeSize: Size | null = null;
-  let capacity = minFrames;
-  let generation = 0;
-  const frames = new Map<number, Frame>();
+  const frames = new Map<number, ImageBitmap>();
   let worker: Worker | null = null;
   let motion: Motion | null = null;
   let current = 0;
@@ -256,24 +250,11 @@ function runFilm(
     box.shift = window.innerWidth * 0.08;
   }
 
-  function sizes() {
+  function sizeOfCanvas(): Size {
     const ratio = Math.min(pixelRatio, tier.width / coverWidth(tier));
-    const width = Math.round(slot!.clientWidth * ratio);
-    const height = Math.round(slot!.clientHeight * ratio);
-    const scale = Math.min(Math.max(width / tier.width, height / tier.height), 1);
-    const bitmap = {
-      width: Math.round(tier.width * scale),
-      height: Math.round(tier.height * scale),
-    };
-    const native = bitmap.width === tier.width && bitmap.height === tier.height;
     return {
-      canvas: { width, height },
-      decode: native ? null : bitmap,
-      capacity: clamp(
-        Math.floor(budgetBytes / (bitmap.width * bitmap.height * 4)),
-        minFrames,
-        maxFrames,
-      ),
+      width: Math.round(slot!.clientWidth * ratio),
+      height: Math.round(slot!.clientHeight * ratio),
     };
   }
 
@@ -328,7 +309,7 @@ function runFilm(
       .sort((a, b) => cost(b) - cost(a));
     for (const index of spare) {
       if (frames.size <= capacity) break;
-      frames.get(index)?.bitmap.close();
+      frames.get(index)?.close();
       frames.delete(index);
     }
   }
@@ -342,10 +323,10 @@ function runFilm(
       count,
       capacity,
       previousStride: stride,
-      held: (index) => frames.get(index)?.generation === generation,
+      held: (index) => frames.has(index),
     });
     const resting = velocity === 0;
-    const key = `${next.order[0]}:${next.stride}:${direction}:${resting}:${generation}:${downloadedVersion}`;
+    const key = `${next.order[0]}:${next.stride}:${direction}:${resting}:${downloadedVersion}`;
     if (!force && key === planKey) return;
     planKey = key;
     planSpan = { from: Math.min(...next.order) - 8, to: Math.max(...next.order) + 8 };
@@ -354,7 +335,7 @@ function runFilm(
     evict();
     worker.postMessage({
       type: "want",
-      frames: plan.filter((index) => frames.get(index)?.generation !== generation),
+      frames: plan.filter((index) => !frames.has(index)),
       position: next.order[0] ?? Math.round(current),
       direction,
       velocity,
@@ -435,8 +416,8 @@ function runFilm(
     if (!dirty && Math.abs(position - drawnAt) < settled) return;
     const base = Math.floor(position);
     const fraction = position - base;
-    const near = frames.get(base)?.bitmap;
-    const next = frames.get(base + 1)?.bitmap;
+    const near = frames.get(base);
+    const next = frames.get(base + 1);
     const started = performance.now();
     let alpha = fraction;
     let shown = fraction < 0.5 ? base : base + 1;
@@ -451,7 +432,7 @@ function runFilm(
       shown = alpha < 0.5 ? base : base + 1;
     } else {
       const index = nearestFrame(frames.keys(), position, drawnFrame);
-      const bitmap = index === null ? undefined : frames.get(index)?.bitmap;
+      const bitmap = index === null ? undefined : frames.get(index);
       if (index === null || !bitmap) return;
       shown = index;
       const reach = clamp(position, index - maxWarp, index + maxWarp);
@@ -545,10 +526,7 @@ function runFilm(
   }
 
   function createCanvas() {
-    const next = sizes();
-    canvasSize = next.canvas;
-    decodeSize = next.decode;
-    capacity = next.capacity;
+    canvasSize = sizeOfCanvas();
     canvas = document.createElement("canvas");
     canvas.width = canvasSize.width;
     canvas.height = canvasSize.height;
@@ -586,20 +564,16 @@ function runFilm(
         return;
       }
       received += 1;
-      if (message.generation !== generation) {
-        message.bitmap.close();
-        return;
-      }
       stats.decodeMs.push(message.decodeMs);
       if (stats.decodeMs.length > 2000) stats.decodeMs.splice(0, 1000);
-      frames.get(message.index)?.bitmap.close();
-      frames.set(message.index, { bitmap: message.bitmap, generation });
+      frames.get(message.index)?.close();
+      frames.set(message.index, message.bitmap);
       evict();
       if (!frames.has(message.index)) return;
       const shown = drawnFrame === null ? Number.POSITIVE_INFINITY : Math.abs(drawnFrame - current);
       if (Math.abs(message.index - current) < Math.max(shown, 1)) dirty = true;
     };
-    worker.postMessage({ type: "init", frames: frameUrls(tier), decode: decodeSize });
+    worker.postMessage({ type: "init", frames: frameUrls(tier) });
     request(true);
   }
 
@@ -608,21 +582,13 @@ function runFilm(
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       if (!canvas || !worker) return;
-      const next = sizes();
-      if (next.canvas.width === canvasSize.width && next.canvas.height === canvasSize.height)
-        return;
-      canvasSize = next.canvas;
+      const next = sizeOfCanvas();
+      if (next.width === canvasSize.width && next.height === canvasSize.height) return;
+      canvasSize = next;
       canvas.width = canvasSize.width;
       canvas.height = canvasSize.height;
       prepareContext();
       dirty = true;
-      if (!sameSize(next.decode, decodeSize)) {
-        decodeSize = next.decode;
-        capacity = next.capacity;
-        generation += 1;
-        worker.postMessage({ type: "resize", decode: decodeSize, generation });
-        request(true);
-      }
       render(current);
     }, 200);
   }
@@ -658,7 +624,6 @@ function runFilm(
       capacity,
       stride,
       velocity: Math.round(velocity),
-      decode: decodeSize,
       canvas: canvasSize,
       motion: Boolean(motion),
       pace: Boolean(motion?.pace),
@@ -675,7 +640,7 @@ function runFilm(
     document.removeEventListener("visibilitychange", onVisibility);
     worker?.terminate();
     worker = null;
-    for (const frame of frames.values()) frame.bitmap.close();
+    for (const bitmap of frames.values()) bitmap.close();
     frames.clear();
     canvas?.remove();
     poster?.removeAttribute("data-hidden");

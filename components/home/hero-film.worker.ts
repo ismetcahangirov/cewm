@@ -1,6 +1,4 @@
-type Size = { width: number; height: number };
-
-type InitMessage = { type: "init"; frames: string[]; decode: Size | null };
+type InitMessage = { type: "init"; frames: string[] };
 
 type InMessage =
   | InitMessage
@@ -13,7 +11,6 @@ type InMessage =
       span: number;
       received: number;
     }
-  | { type: "resize"; decode: Size | null; generation: number }
   | { type: "visibility"; hidden: boolean };
 
 type Scope = {
@@ -44,7 +41,6 @@ let direction = 1;
 let span = 0;
 let velocity = 0;
 let fetchMs = 400;
-let generation = 0;
 let paused = false;
 let bytes = 0;
 let loaded = 0;
@@ -162,12 +158,6 @@ function upload(bitmap: ImageBitmap): ImageBitmap {
   return uploader.transferToImageBitmap();
 }
 
-function decodeOptions(size: Size | null): ImageBitmapOptions | undefined {
-  return size
-    ? { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: "high" }
-    : undefined;
-}
-
 function schedule() {
   if (!config || paused || failed) return;
   while (decoding.size < maxDecodes) {
@@ -177,16 +167,11 @@ function schedule() {
     if (!blob) return;
     decoding.add(index);
     const started = performance.now();
-    const jobGeneration = generation;
-    void createImageBitmap(blob, decodeOptions(config.decode))
+    void createImageBitmap(blob)
       .then(upload)
       .then((bitmap) => {
         decoding.delete(index);
         decodedAny = true;
-        if (jobGeneration !== generation) {
-          bitmap.close();
-          return;
-        }
         inTransit.set(index, posted);
         posted += 1;
         wanted = wanted.filter((frame) => frame !== index);
@@ -194,7 +179,6 @@ function schedule() {
           {
             type: "frame",
             index,
-            generation: jobGeneration,
             decodeMs: performance.now() - started,
             bitmap,
           },
@@ -234,13 +218,6 @@ scope.onmessage = (event) => {
       pump();
       break;
     }
-    case "resize":
-      if (!config) return;
-      config = { ...config, decode: message.decode };
-      generation = message.generation;
-      inTransit.clear();
-      schedule();
-      break;
     case "visibility":
       paused = message.hidden;
       if (!paused) pump();
