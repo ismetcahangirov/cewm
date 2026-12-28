@@ -1,4 +1,4 @@
-const strideSpeed = 50;
+const strideSpeed = 45;
 const keepShare = 0.5;
 const leadSeconds = 0.08;
 
@@ -36,7 +36,7 @@ export function filmWindow({
   const stride = filmStride(velocity, previousStride);
   const forward = direction >= 0 ? 1 : -1;
   const speed = Math.abs(velocity);
-  const fast = speed >= strideSpeed;
+  const fast = stride > 1;
   const base = Math.min(Math.max(Math.round(position), 0), count - 1);
   const room = forward > 0 ? count - 1 - base : base;
   const reach = Math.max(room, 1);
@@ -50,7 +50,7 @@ export function filmWindow({
   for (
     let offset = lead;
     inside(base + forward * offset) && ahead.length < capacity;
-    offset = offset === 1 ? Math.max(2, stride) : offset + stride
+    offset += stride
   ) {
     ahead.push(base + forward * offset);
   }
@@ -60,7 +60,9 @@ export function filmWindow({
     if (speed < 1 || held(passed)) behind.push(passed);
   }
 
-  const order = [base];
+  let first = 0;
+  while (fast && !held(base) && first < room && (base + forward * first) % stride !== 0) first += 1;
+  const order = [base + forward * first];
   for (let offset = 1; offset < lead && order.length < capacity; offset += 1) {
     const passing = base + forward * offset;
     if (inside(passing) && held(passing)) order.push(passing);

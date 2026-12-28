@@ -94,14 +94,44 @@ describe("filmWindow", () => {
   });
 
   it("limits the stride to 1, 2 and 4, so a wider grid is always part of a denser one", () => {
-    expect([0, 49, 99, -150, 199, 210, 5000].map((speed) => filmStride(speed))).toEqual([
+    expect([0, 44, 89, -135, 179, 190, 5000].map((speed) => filmStride(speed))).toEqual([
       1, 1, 1, 2, 2, 4, 4,
     ]);
   });
 
+  it("stays on one grid while a scroll slows down with a wide stride", () => {
+    const ahead = [100, 101, 102, 103].flatMap((position) =>
+      filmWindow({
+        position,
+        velocity: 60,
+        direction: 1,
+        count: 300,
+        capacity: 24,
+        previousStride: 2,
+      }).order.slice(1),
+    );
+    expect(ahead.every((index) => index % 2 === 0)).toBe(true);
+  });
+
+  it("skips a frame off the grid on a wide stride unless it is decoded already", () => {
+    const at = (position: number, direction: number, held: boolean) =>
+      filmWindow({
+        position,
+        velocity: 120 * direction,
+        direction,
+        count: 300,
+        capacity: 24,
+        held: () => held,
+      }).order[0];
+    expect(at(101, 1, false)).toBe(102);
+    expect(at(101, -1, false)).toBe(100);
+    expect(at(101, 1, true)).toBe(101);
+    expect(at(299, 1, false)).toBe(299);
+  });
+
   it("keeps the stride while the speed wavers around a threshold", () => {
     let stride = 1;
-    const seen = [90, 104, 96, 70, 56, 101, 75, 49].map((speed) => {
+    const seen = [80, 94, 86, 60, 50, 91, 70, 44].map((speed) => {
       stride = filmStride(speed, stride);
       return stride;
     });
@@ -134,7 +164,8 @@ describe("filmWindow", () => {
 
   it.each([
     ["a steady scroll", [55, 56, 54, 55, 57]],
-    ["a scroll that crosses the fast threshold", [46, 49, 52, 55, 51, 47]],
+    ["a scroll that crosses the stride threshold", [82, 88, 94, 99, 91, 84]],
+    ["a scroll that slows down and speeds up", [140, 110, 80, 55, 47, 62, 85, 110]],
     ["wheel steps without smoothing", [58, 104, 94, 88, 79, 71, 69, 62]],
   ])("decodes a frame once on %s", (_name, speeds) => {
     let position = 20;

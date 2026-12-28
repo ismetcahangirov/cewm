@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 
 import { dissolve, filmSettle } from "@/lib/motion/film-steps";
+import { drawGate } from "@/lib/motion/draw-gate";
 import { downloadedPlan, filmWindow, nearestFrame } from "@/lib/motion/film-window";
 import { frameBudget } from "@/lib/motion/frame-budget";
 import {
@@ -234,6 +235,7 @@ function runFilm(
   const written = { a: Number.NaN, cta: Number.NaN, top: Number.NaN, bottom: Number.NaN };
   const stats = { drawMs: [] as number[], decodeMs: [] as number[] };
   const smoothness = frameBudget();
+  const drawDue = drawGate();
   const settle = filmSettle({ count });
   let trace: TraceEntry[] | null = null;
   let drawnAlpha = 0;
@@ -383,11 +385,21 @@ function runFilm(
     );
   }
 
+  function draw(
+    bitmap: ImageBitmap,
+    rect: { x: number; y: number; width: number; height: number },
+  ) {
+    if (!context) return;
+    const ratio = rect.width / bitmap.width;
+    context.imageSmoothingQuality = ratio > 1 || ratio < 0.75 ? "high" : "low";
+    context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height);
+  }
+
   function paint(bitmap: ImageBitmap, warp: Similarity, alpha: number) {
     if (!context) return;
     const rect = place(bitmap, warp, alpha === 1);
     context.globalAlpha = alpha;
-    context.drawImage(bitmap, rect.x, rect.y, rect.width, rect.height);
+    draw(bitmap, rect);
   }
 
   function step(near: ImageBitmap, next: ImageBitmap, base: number, position: number) {
@@ -401,12 +413,12 @@ function runFilm(
     const backAlpha = alpha < 0.5 ? alpha : 1 - alpha;
     context.globalAlpha = 1;
     if (!covers(frontRect)) {
-      context.drawImage(back, backRect.x, backRect.y, backRect.width, backRect.height);
+      draw(back, backRect);
     }
-    context.drawImage(front, frontRect.x, frontRect.y, frontRect.width, frontRect.height);
+    draw(front, frontRect);
     if (backAlpha >= 1 / 255) {
       context.globalAlpha = backAlpha;
-      context.drawImage(back, backRect.x, backRect.y, backRect.width, backRect.height);
+      draw(back, backRect);
     }
     return alpha;
   }
@@ -492,7 +504,7 @@ function runFilm(
     writeOpacity(scrimBottom, "bottom", bottomText ? 1 : 1 - fade);
   }
 
-  function tick(_time: number, dt: number) {
+  function tick(time: number, dt: number) {
     const { y, viewportHeight } = readScroll();
     const progress = clamp((y - box.top) / Math.max(box.height - viewportHeight, 1));
     const film = clamp(progress / box.filmEnd);
@@ -509,7 +521,7 @@ function runFilm(
     if (Math.abs(target - current) < settled) current = target;
     if (pinned && Math.abs(current - drawnAt) >= settled) smoothness.record(dt);
     request(false);
-    render(current);
+    if (drawDue(time)) render(current);
     trace?.push({
       at: performance.now(),
       target: linear,
@@ -519,12 +531,6 @@ function runFilm(
     });
   }
 
-  function prepareContext() {
-    if (!context) return;
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = "high";
-  }
-
   function createCanvas() {
     canvasSize = sizeOfCanvas();
     canvas = document.createElement("canvas");
@@ -532,7 +538,6 @@ function runFilm(
     canvas.height = canvasSize.height;
     canvas.setAttribute("aria-hidden", "true");
     context = canvas.getContext("2d", { alpha: false });
-    prepareContext();
     slot!.append(canvas);
   }
 
@@ -587,7 +592,6 @@ function runFilm(
       canvasSize = next;
       canvas.width = canvasSize.width;
       canvas.height = canvasSize.height;
-      prepareContext();
       dirty = true;
       render(current);
     }, 200);

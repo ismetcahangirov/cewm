@@ -43,7 +43,13 @@ All three tiers carry the same 300 frames of one continuous camera move (`manife
   is never larger than the frame's native cover size, so the player never upscales; on a 2560 px
   screen the 1920 px canvas is stretched by the compositor, which halved the refresh interval cost
   against a 2560 px canvas (measured: 16.6 ms to 8.4 ms median while scrolling).
-  `imageSmoothingQuality = "high"`, set again after every canvas resize.
+  `imageSmoothingQuality` is set per draw: `"low"` while the frame is shrunk to between 75 and
+  100 %, `"high"` otherwise. In that range both look the same (**measured** sharpness ratio 1.00
+  at 99 and 85 %), and `"high"` can make the GPU prepare smaller copies of every new frame first.
+  At 59 % (a 360 px window at DPR 1) `"low"` is jagged: ratio 1.22 to 1.37.
+- The canvas is drawn on every refresh up to 165 Hz and on every second one at 240 Hz
+  (`lib/motion/draw-gate.ts`). A 240 Hz screen on integrated graphics leaves 4 ms per refresh for
+  drawing the film, uploading the next frames and presenting the page.
 - The frame is centred on whole canvas pixels (`place()` rounds the centring offset; warps are
   added on top). A 608 px mobile frame on the 499 px canvas of a 390 x 844 DPR 3 phone was
   centred at -54.5 px, so every frame, at rest too, was resampled half a pixel: **measured** 26-58 %
@@ -140,7 +146,7 @@ film is uploaded once in the admin and shared by all four locales.
 ## Decoding in a worker, with a memory window
 
 - The worker keeps every downloaded frame as a compressed `Blob`, decodes on demand with
-  `createImageBitmap(blob)` (4 at a time), draws the result once into one reused `OffscreenCanvas` and transfers
+  `createImageBitmap(blob)` (2 at a time), draws the result once into one reused `OffscreenCanvas` and transfers
   `transferToImageBitmap()`. The bitmap is then already on the GPU: without that step the first
   `drawImage` of every frame uploads it from the main thread. Never decode or resize on the main
   thread, and never draw an `<img>`.
@@ -150,6 +156,16 @@ film is uploaded once in the admin and shared by all four locales.
   on Intel UHD graphics, 34 frames per second with `resizeQuality: "high"`, 65 with the default
   quality, 109 without a resize. Headless Chromium hides the scrollbar, so test with a window
   whose canvas is a little smaller than the frame.
+- **Two decodes at a time, not four.** Four made more frames ready and shortened the freeze by
+  another 20 ms, but took the processor and the memory bandwidth integrated graphics share with
+  it. **Measured** in a visible Chrome window, Intel UHD graphics, 1536 x 730 at DPR 1.25, 240 Hz,
+  slowest to fastest pass: 174 to 235 refreshes per second and up to 17 ms between two with four
+  decodes, 221 to 241 and up to 12 ms with two.
+- **Measure smoothness in a visible window of the installed Chrome**, on integrated graphics and
+  with the classic scrollbar. Headless Chromium has no display to keep up with and showed none of
+  this. On a laptop with two graphics cards `--use-adapter-luid=<high>,<low>` picks the card (the
+  luid is under `HKLM\SOFTWARE\Microsoft\DirectX`); a covered or minimised window runs at one
+  refresh per second.
 - The window is a **memory budget**, not a fixed number of frames, 12 to 48 frames:
 
 | Tier | Budget | Bitmap | Frames |
@@ -159,34 +175,37 @@ film is uploaded once in the admin and shared by all four locales.
 | Mobile | 96 MB | 608 x 1080 x 4 B = 2.6 MB | 36 |
 | `deviceMemory` <= 4 | 64 MB | mobile tier | 24 |
 
-- **The window follows the scroll speed** (`filmWindow()` in `lib/motion/film-window.ts`). Below 50
+- **The window follows the scroll speed** (`filmWindow()` in `lib/motion/film-window.ts`). Below 90
   film frames per second it holds every neighbour, most of them ahead. Above, it starts 0.08 s
-  ahead of the scroll and, from 100 and 200 frames per second, takes every 2nd or 4th frame,
+  ahead of the scroll and takes every 2nd frame, from 180 every 4th,
   always on multiples of the stride, so the same frames are asked for from one refresh to the
-  next. A decoded frame between the position and that lead
+  next. The frame under the scroll keeps to that grid too: asking for an odd one with a stride of
+  2 spent a decode on a frame that was already behind when it arrived. A decoded frame between the position and that lead
   stays in the window: it is shown within 80 ms, and dropping it meant decoding it again. While the film moves,
   frames behind the position are kept when decoded, never decoded anew.
   A stride is given up only below 50 % of its threshold: without that margin a speed
-  wavering around 100 flipped the window between two grids and decoded the same frames twice
+  wavering around the threshold flipped the window between two grids and decoded the same frames twice
   (measured on a phone size: 440 decodes for 190 frames). A fixed window of 14 to 17
   consecutive frames cannot keep up: a fast wheel passes 200 to 600 frames per second, a frame
   takes 20 to 50 ms to decode, so every decoded frame was already behind the scroll and the
   picture stood still until the scroll slowed down.
 - Longest freeze, before and after the window followed the speed. Production build, Chromium on a
-  laptop on AC power, 2 runs per case, worse run; the wheel moves 120 px every 60 ms on the first
+  laptop on AC power, before: worse of 2 runs, after: 1 run; the wheel moves 120 px every 60 ms on the first
   and the normal pass, 400 px every 40 ms upwards on the fast one:
 
 | Screen | First scroll | Normal | Fast |
 |---|---|---|---|
-| 1440 x 900 | 1217 -> 146 ms | 558 -> 0 ms | 1171 -> 108 ms |
-| 1440 x 900, 4x CPU | 0 -> 0 ms | 0 -> 0 ms | 392 -> 42 ms |
-| 1920 x 1080 | 2658 -> 313 ms | 737 -> 97 ms | 1075 -> 163 ms |
-| 390 x 844, 4x CPU | 0 -> 0 ms | 0 -> 25 ms | 212 -> 42 ms |
-| 1440 x 900, 4G, 4x CPU | 2804 -> 183 ms | 92 -> 0 ms | 758 -> 67 ms |
-| 390 x 844, 4G, 4x CPU | 1750 -> 100 ms | 17 -> 29 ms | 158 -> 21 ms |
+| 1440 x 900 | 1217 -> 9 ms | 558 -> 4 ms | 1171 -> 17 ms |
+| 1440 x 900, 4x CPU | 0 -> 13 ms | 0 -> 17 ms | 392 -> 21 ms |
+| 1920 x 1080 | 2658 -> 46 ms | 737 -> 38 ms | 1075 -> 38 ms |
+| 390 x 844, 4x CPU | 0 -> 17 ms | 0 -> 17 ms | 212 -> 17 ms |
+| 1440 x 900, 4G, 4x CPU | 2804 -> 208 ms | 92 -> 17 ms | 758 -> 21 ms |
+| 390 x 844, 4G, 4x CPU | 1750 -> 121 ms | 17 -> 21 ms | 158 -> 17 ms |
 
-  The price is on the phone size at normal speed: 51 different frames per second instead of 65,
-  because a stride of 2 is held until the speed falls below 50.
+  In the visible Chrome window above: 290 -> 25 ms on a normal scroll, 530 to 667 -> 41 to 109 ms
+  on a fast one. The price is on the phone size at normal speed: 38 different frames per second
+  instead of 65, because a stride of 2 is held until the speed falls below 45. The camera still
+  moves on every refresh through the warp.
 - The main thread owns the plan and sends the worker the list of frames it lacks; the worker keeps
   no list of what the main thread holds, only of what is on its way (`received` acknowledges it).
   A frame that has not been downloaded is replaced in the plan by the nearest one that has.
